@@ -1,0 +1,614 @@
+{
+  "uid": "kscl-fleet",
+  "title": "KSCL · Обзор инфраструктуры",
+  "schemaVersion": 40,
+  "tags": [
+    "KSCL",
+    "Zabbix"
+  ],
+  "timezone": "browser",
+  "refresh": "5m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "server",
+        "label": "Сервер",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "kscl-pg"
+        },
+        "query": "SELECT label AS __text, id AS __value FROM (SELECT 0 AS rank, 'Все' AS label, '0' AS id UNION ALL SELECT 1, server, hostid::text FROM gf_kscl_data.servers) s ORDER BY rank,label",
+        "refresh": 1,
+        "includeAll": false,
+        "multi": false,
+        "current": {
+          "text": "Все",
+          "value": "0"
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Серверы KSCL",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "description": "Статус на конец периода. Красный: недоступность сервиса, устаревший опрос или активная проблема Zabbix. См. таблицу активных проблем.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT server AS \"Сервер\", state AS \"Статус\" FROM gf_kscl_data.health($__unixEpochTo()) WHERE 0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring}) ORDER BY server"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "rowsToFields",
+          "options": {
+            "mappings": [
+              {
+                "fieldName": "Сервер",
+                "handlerKey": "field.name"
+              },
+              {
+                "fieldName": "Статус",
+                "handlerKey": "field.value"
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "orientation": "auto",
+        "textMode": "value_and_name",
+        "wideLayout": false,
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 16,
+          "valueSize": 23
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "red"
+              },
+              {
+                "value": 1,
+                "color": "green"
+              },
+              {
+                "value": 2,
+                "color": "red"
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Ошибка опроса Open API",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "В норме",
+                  "color": "green"
+                },
+                "2": {
+                  "text": "Нет свежих данных API",
+                  "color": "red"
+                },
+                "3": {
+                  "text": "Веб-консоль недоступна",
+                  "color": "red"
+                },
+                "4": {
+                  "text": "Открыта проблема Zabbix",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Состояние парка",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 5
+      },
+      "description": "Все типы Network Agent в группах, включая отключённые. Связь за период — число устройств по последнему контакту, не сеансы. Видимость — отдельный флаг KSCL.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH selected AS (SELECT hostid FROM gf_kscl_data.servers WHERE 0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})),\neligible AS (SELECT hostid FROM gf_kscl_data.health($__unixEpochTo()) JOIN selected USING(hostid) WHERE state NOT IN (0,2)),\nlatest AS (SELECT DISTINCT ON (hostid,metric) hostid,metric,value FROM gf_kscl_data.samples JOIN eligible USING(hostid) WHERE clock BETWEEN $__unixEpochTo()-1800 AND $__unixEpochTo() AND metric IN ('kscl.fleet.grouped','kscl.fleet.unassigned','kscl.fleet.managed','kscl.fleet.visible','kscl.fleet.contacted_1d','kscl.fleet.contacted_7d','kscl.fleet.ok') ORDER BY hostid,metric,clock DESC,ns DESC),\nvalid AS (SELECT hostid FROM latest GROUP BY hostid HAVING max(value) FILTER(WHERE metric='kscl.fleet.ok')=1 AND count(*) FILTER(WHERE metric IN ('kscl.fleet.contacted_1d','kscl.fleet.contacted_7d','kscl.fleet.grouped','kscl.fleet.managed','kscl.fleet.unassigned','kscl.fleet.visible'))=6),\ntotals AS (SELECT metric,sum(value) AS v FROM latest JOIN valid USING(hostid) GROUP BY metric)\nSELECT max(v) FILTER(WHERE metric='kscl.fleet.grouped') AS \"В группах\", max(v) FILTER(WHERE metric='kscl.fleet.unassigned') AS \"Нераспределённые\", max(v) FILTER(WHERE metric='kscl.fleet.managed') AS \"Всего агентов KSC\", max(v) FILTER(WHERE metric='kscl.fleet.visible') AS \"Видимы KSCL\", max(v) FILTER(WHERE metric='kscl.fleet.contacted_1d') AS \"Связь за 24 ч\", max(v) FILTER(WHERE metric='kscl.fleet.contacted_7d') AS \"Связь за 7 дней\", (SELECT count(*) FROM valid)::text||'/'||(SELECT count(*) FROM selected) AS \"Источники\" FROM totals"
+        }
+      ],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "orientation": "auto",
+        "wideLayout": false,
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 19,
+          "valueSize": 42
+        },
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "Нет данных",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "gray"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Обнаружения угроз",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 9,
+        "h": 5
+      },
+      "description": "Последние 24 часа, 7 и 30 суток от времени опроса. Периоды не складываются.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH selected AS (SELECT hostid FROM gf_kscl_data.servers WHERE 0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})),\neligible AS (SELECT hostid FROM gf_kscl_data.health($__unixEpochTo()) JOIN selected USING(hostid) WHERE state NOT IN (0,2)),\nlatest AS (SELECT DISTINCT ON (hostid,metric) hostid,metric,value FROM gf_kscl_data.samples JOIN eligible USING(hostid) WHERE clock BETWEEN $__unixEpochTo()-7200 AND $__unixEpochTo() AND metric LIKE 'kscl.totals.%' ORDER BY hostid,metric,clock DESC,ns DESC),\nvalid AS (SELECT hostid FROM latest GROUP BY hostid HAVING max(value) FILTER(WHERE metric='kscl.totals.ok')=1 AND count(*) FILTER(WHERE metric IN ('kscl.totals.found_1d','kscl.totals.found_30d','kscl.totals.found_7d'))=3),\ntotals AS (SELECT metric,sum(value) AS v FROM latest JOIN valid USING(hostid) GROUP BY metric)\nSELECT max(v) FILTER(WHERE metric='kscl.totals.found_1d') AS \"За 24 часа\", max(v) FILTER(WHERE metric='kscl.totals.found_7d') AS \"За 7 дней\", max(v) FILTER(WHERE metric='kscl.totals.found_30d') AS \"За 30 дней\", (SELECT count(*) FROM valid)::text||'/'||(SELECT count(*) FROM selected) AS \"Источники\" FROM totals"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "wideLayout": false,
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 15,
+          "valueSize": 36
+        },
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Необработанные угрозы",
+      "gridPos": {
+        "x": 9,
+        "y": 9,
+        "w": 4,
+        "h": 5
+      },
+      "description": "Последнее известное число необработанных объектов, включая отключённые устройства.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH selected AS (SELECT hostid FROM gf_kscl_data.servers WHERE 0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})),\neligible AS (SELECT hostid FROM gf_kscl_data.health($__unixEpochTo()) JOIN selected USING(hostid) WHERE state NOT IN (0,2)),\nlatest AS (SELECT DISTINCT ON (hostid,metric) hostid,metric,value FROM gf_kscl_data.samples JOIN eligible USING(hostid) WHERE clock BETWEEN $__unixEpochTo()-1800 AND $__unixEpochTo() AND metric IN ('kscl.fleet.uncured','kscl.fleet.ok') ORDER BY hostid,metric,clock DESC,ns DESC),\nvalid AS (SELECT hostid FROM latest GROUP BY hostid HAVING max(value) FILTER(WHERE metric='kscl.fleet.ok')=1 AND count(*) FILTER(WHERE metric IN ('kscl.fleet.uncured'))=1),\ntotals AS (SELECT metric,sum(value) AS v FROM latest JOIN valid USING(hostid) GROUP BY metric)\nSELECT max(v) FILTER(WHERE metric='kscl.fleet.uncured') AS \"Объекты\", (SELECT count(*) FROM valid)::text||'/'||(SELECT count(*) FROM selected) AS \"Источники\" FROM totals"
+        }
+      ],
+      "options": {
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "orientation": "auto",
+        "wideLayout": false,
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 19,
+          "valueSize": 42
+        },
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "Нет данных",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "Нет данных",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Сетевые атаки · события и уникальные цели",
+      "gridPos": {
+        "x": 13,
+        "y": 9,
+        "w": 11,
+        "h": 5
+      },
+      "description": "Скользящие 24 и 168 часов. Одно устройство учитывается один раз на сервер за весь период, независимо от количества атак. Суточный опрос каждые 5 минут, недельный каждый час.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH selected AS (SELECT hostid FROM gf_kscl_data.servers WHERE 0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})),\neligible AS (SELECT hostid FROM gf_kscl_data.health($__unixEpochTo()) JOIN selected USING(hostid) WHERE state NOT IN (0,2)),\nlatest AS (SELECT DISTINCT ON (hostid,metric) hostid,split_part(metric,'.',2) AS period,split_part(metric,'.',3) AS k,value FROM gf_kscl_data.samples JOIN eligible USING(hostid) WHERE clock BETWEEN $__unixEpochTo()-7200 AND $__unixEpochTo() AND (metric LIKE 'kscl.week.%' OR (metric LIKE 'kscl.attacks.%' AND clock >= $__unixEpochTo()-960)) ORDER BY hostid,metric,clock DESC,ns DESC), valid AS (SELECT hostid,period FROM latest GROUP BY hostid,period HAVING count(*)=3 AND max(value) FILTER(WHERE k='ok')=1),\ntotal AS (SELECT period,sum(value) FILTER(WHERE k='count') AS attacks,sum(value) FILTER(WHERE k='devices') AS devices FROM latest JOIN valid USING(hostid,period) GROUP BY period) SELECT max(attacks) FILTER(WHERE period='attacks') AS \"Атак · 24 ч\",max(devices) FILTER(WHERE period='attacks') AS \"Целей · 24 ч\",max(attacks) FILTER(WHERE period='week') AS \"Атак · 7 дней\",max(devices) FILTER(WHERE period='week') AS \"Целей · 7 дней\", (SELECT count(*) FROM valid WHERE period='attacks')::text||'/'||(SELECT count(*) FROM selected) AS \"Источники 24 ч\", (SELECT count(*) FROM valid WHERE period='week')::text||'/'||(SELECT count(*) FROM selected) AS \"Источники 7 д\" FROM total"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "wideLayout": false,
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 15,
+          "valueSize": 36
+        },
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Обнаруженные угрозы и результат · 24 часа",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 7
+      },
+      "description": "До 200 строк за 24 часа на конец периода. Приоритет IP соединения, затем IP карточки. Последний подтверждённый результат по идентификатору объекта и хоста.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT to_timestamp(ts) AS \"Когда\", host AS \"Хост\", coalesce(nullif(ip,''),'Не указан') AS \"IP соединения / IP\", detection AS \"Детект\", coalesce(outcome,'Нет подтверждения') AS \"Результат\", kind AS \"Тип\", path AS \"Файл / объект\", server AS \"Сервер KSCL\" FROM gf_kscl_data.detections WHERE (0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})) AND ts BETWEEN $__unixEpochTo()-86400 AND $__unixEpochTo() ORDER BY ts DESC,event_id DESC LIMIT 200"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "minWidth": 90,
+            "wrapText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Когда"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 175
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Файл / объект"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 320
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Детект"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 220
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Активные проблемы и сбои опроса",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 6
+      },
+      "description": "На конец периода. При отсутствии проблем таблица пуста. История доступна в разделе деталей.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH active AS (SELECT hostid,server,clock,severity,title FROM gf_kscl_data.incidents WHERE (0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})) AND clock<=$__unixEpochTo() AND (recovered IS NULL OR recovered>$__unixEpochTo())) SELECT server AS \"Сервер\",(ARRAY['Не задана','Информация','Предупреждение','Средняя','Высокая','Чрезвычайная'])[severity+1] AS \"Важность\",title AS \"Проблема\",to_timestamp(clock) AS \"Начало\" FROM active UNION ALL SELECT h.server,'Диагностика',h.reason,NULL FROM gf_kscl_data.health($__unixEpochTo()) h WHERE (0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})) AND state IN (0,2,3) AND NOT EXISTS(SELECT 1 FROM active a WHERE a.hostid=h.hostid) ORDER BY 4 DESC LIMIT 100"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "minWidth": 165
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Проблема"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 520
+              },
+              {
+                "id": "custom.wrapText",
+                "value": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Подключение пользователя к KSCL",
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 8
+      },
+      "description": "Последние 200 событий KLAUD_EV_SERVERCONNECT за выбранное время. Это подключения, в том числе API, а не обязательно ручные входы. Исключения заданы на сборщике.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "kscl-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT to_timestamp(ts) AS \"Когда\",server AS \"Сервер KSCL\",username AS \"Пользователь\" FROM gf_kscl_data.logins WHERE (0 IN (${server:sqlstring}) OR hostid IN (${server:sqlstring})) AND $__unixEpochFilter(ts) ORDER BY ts DESC,event_id DESC LIMIT 200"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "custom": {
+            "wrapText": true
+          }
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "links": [
+    {
+      "title": "Детали и самоконтроль",
+      "type": "link",
+      "url": "/d/kscl-details",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "dashboard"
+    }
+  ]
+}
